@@ -1,4 +1,4 @@
-import { supabase, IMAGES_BUCKET } from '../supabase/config';
+import { supabase, IMAGES_BUCKET, STORAGE_NOT_CONFIGURED_MESSAGE } from '../supabase/config';
 
 /**
  * Uploads an image file to Supabase Storage bucket
@@ -8,6 +8,10 @@ import { supabase, IMAGES_BUCKET } from '../supabase/config';
  */
 export const uploadImageToSupabase = async (file, userId) => {
   try {
+    if (!supabase) {
+      throw new Error(STORAGE_NOT_CONFIGURED_MESSAGE);
+    }
+
     if (!file) {
       throw new Error('No file provided');
     }
@@ -57,6 +61,8 @@ export const uploadImageToSupabase = async (file, userId) => {
  * @returns {Promise<boolean>} - True if deletion was successful
  */
 export const deleteImageFromSupabase = async (filePath) => {
+  if (!supabase) return false;
+
   try {
     const { error } = await supabase.storage
       .from(IMAGES_BUCKET)

@@ -144,6 +144,10 @@ npm run dev              # http://localhost:5173
 
 Requires Node 20 or newer.
 
+### 5. Deploy (Vercel or any static host)
+
+Set the same `VITE_*` variables in the host's environment settings (Vercel: *Project Settings -> Environment Variables*) and redeploy; Vite inlines them at build time, so changing them has no effect until the next build. The four Firebase values marked *required* in `.env.example` must be present: a build without them shows a "Configuration required" screen naming the missing variables instead of a blank page. The Supabase pair is optional: without it the app runs with photo uploads switched off.
+
 ## Scripts
 
 | Command | What it does |
@@ -162,7 +166,7 @@ Unit tests live next to the code they cover in `src/utils/*.test.js`:
 - `indexedDB.test.js`: the offline queue (add, read, mark synced, clear synced, pending count) against `fake-indexeddb`.
 - `syncService.test.js`: `isBase64Image` and `base64ToFile`, with the Firestore and Supabase modules mocked.
 
-`.github/workflows/ci.yml` runs `npm ci`, lint, tests and a production build on Node 20 for every push to `main` and every pull request. The build needs no secrets because `VITE_*` values fall back to empty strings.
+`.github/workflows/ci.yml` runs `npm ci`, lint, tests and a production build on Node 20 for every push to `main` and every pull request. The build needs no secrets: a bundle built without `VITE_*` values compiles and renders the configuration screen.
 
 ## Docker
 
