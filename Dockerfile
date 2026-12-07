@@ -8,8 +8,8 @@ RUN npm ci
 COPY . .
 
 # Vite inlines VITE_* variables at build time, so they must be supplied as
-# build args (see README "Docker"). They end up in the public bundle either
-# way; keep the Gemini key referrer-restricted.
+# build args (see README "Docker"). They end up in the public bundle, so
+# none of them may be a secret; the Gemini key lives in the Cloud Function.
 ARG VITE_FIREBASE_API_KEY
 ARG VITE_FIREBASE_AUTH_DOMAIN
 ARG VITE_FIREBASE_PROJECT_ID
@@ -19,7 +19,7 @@ ARG VITE_FIREBASE_APP_ID
 ARG VITE_FIREBASE_MEASUREMENT_ID
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_ANON_KEY
-ARG VITE_GEMINI_API_KEY
+ARG VITE_FIREBASE_FUNCTIONS_REGION
 
 RUN npm run build
 

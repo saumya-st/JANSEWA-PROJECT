@@ -13,7 +13,7 @@ import {
 import { issuesAPI } from '../services/api';
 import { addIssueToQueue, getPendingCount } from '../utils/indexedDB';
 import { uploadImageToSupabase } from '../utils/supabaseImageUpload';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { predictPriority as requestPriority } from '../services/priority';
 import { toast } from 'sonner';
 
 export const ReportIssue = () => {
@@ -103,47 +103,17 @@ export const ReportIssue = () => {
     setPredictingPriority(true);
 
     try {
-      // Initialize Gemini AI
-      const genAI = new GoogleGenerativeAI(
-        import.meta.env.VITE_GEMINI_API_KEY 
-      );
-      const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+      const { priority, fallback, message } = await requestPriority({
+        title: formData.title,
+        description: formData.description,
+      });
 
-      const prompt = `Analyze this civic issue report and determine its priority level (Low, Medium, High, or Critical).
-
-Issue Title: ${formData.title}
-Issue Description: ${formData.description}
-
-Based on factors like:
-- Public safety impact
-- Severity of the issue
-- Urgency of resolution needed
-- Number of people affected
-
-Respond with ONLY one word: Low, Medium, High, or Critical`;
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const priority = response.text().trim();
-
-      // Validate and set priority
-      const validPriorities = ['Low', 'Medium', 'High', 'Critical'];
-      const normalizedPriority = validPriorities.find(
-        (p) => p.toLowerCase() === priority.toLowerCase()
-      );
-
-      if (normalizedPriority) {
-        setFormData((prev) => ({ ...prev, priority: normalizedPriority }));
-        toast.success(`Priority predicted: ${normalizedPriority}`);
-        console.log(`<----------------${normalizedPriority}----------------------->`)
+      setFormData((prev) => ({ ...prev, priority }));
+      if (fallback) {
+        toast.info(`${message} Priority set to ${priority} (default).`);
       } else {
-        setFormData((prev) => ({ ...prev, priority: 'Medium' }));
-        toast.info('AI returned an unexpected result. Priority set to Medium (default).');
-        console.log(`<----------------Medium----------------------->`)
+        toast.success(`Priority predicted: ${priority}`);
       }
-    } catch (error) {
-      console.error('Error predicting priority:', error);
-      toast.error('Could not predict priority. Please try again.');
     } finally {
       setPredictingPriority(false);
     }
