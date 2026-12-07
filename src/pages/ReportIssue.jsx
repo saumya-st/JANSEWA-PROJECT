@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../hooks/useAuth';
+import { isSupabaseConfigured } from '../supabase/config';
 import { Navbar } from '../components/Navbar';
 import { Sidebar } from '../components/Sidebar';
 import {
@@ -353,7 +354,14 @@ Respond with ONLY one word: Low, Medium, High, or Critical`;
                 </label>
                 <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-dashed border-border rounded-lg hover:border-blue-400 transition-colors">
                   <div className="space-y-1 text-center">
-                    {formData.imagePreview ? (
+                    {!isSupabaseConfigured ? (
+                      <>
+                        <Camera className="mx-auto h-12 w-12 text-muted-foreground" />
+                        <p className="text-sm text-muted-foreground">
+                          Photo uploads are not configured on this deployment.
+                        </p>
+                      </>
+                    ) : formData.imagePreview ? (
                       <div className="relative">
                         <img
                           src={formData.imagePreview}
@@ -365,7 +373,7 @@ Respond with ONLY one word: Low, Medium, High, or Critical`;
                           onClick={() =>
                             setFormData((prev) => ({
                               ...prev,
-                              image: null,
+                              imageFile: null,
                               imagePreview: null,
                             }))
                           }
