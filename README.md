@@ -30,7 +30,7 @@ A hosted demo is not available yet. See [Getting started](#getting-started) to r
 
 ## Key features
 
-- **Offline-first reporting queue.** When the browser is offline, a report (including its photo as a base64 data URL) is written to an IndexedDB store. A sync service listens for the `online` event, converts the image back to a `File`, uploads it, and creates the Firestore document.
+- **Offline-first reporting queue.** When the browser is offline, a report (including its photo as a base64 data URL) is written to an IndexedDB store. A sync service listens for the `online` event, converts the image back to a `File`, uploads it, and creates the Firestore document. If that upload fails, the photo is kept inline as a data URL with an `imagePendingUpload` flag (or, if it would push the document past Firestore's 1 MiB limit, the report stays queued), and a background retry uploads flagged photos and swaps in the real URL once Storage is reachable.
 - **Role-based routing.** Three roles (`citizen`, `engineer`, `supervisor`) read from `users/{uid}.role`. Each role has its own landing page and route allow-list; unauthorised routes redirect.
 - **Real-time status.** Issue lists and the details page subscribe with Firestore `onSnapshot`, so a status change by an engineer appears on the citizen's screen without a reload. *My Issues* and *Assigned Issues* filter by uid in the query and page with `startAfter`/`endAt` cursors (20 per page, "Load more"), keeping every loaded page live.
 - **Gemini priority prediction.** One click sends the title and description to `gemini-2.5-flash` and fills in Low / Medium / High / Critical. The citizen can still override it.
@@ -164,7 +164,7 @@ Unit tests live next to the code they cover in `src/utils/*.test.js`:
 
 - `roleRoutes.test.js`: route allow-lists per role and default landing routes.
 - `indexedDB.test.js`: the offline queue (add, read, mark synced, clear synced, pending count) against `fake-indexeddb`.
-- `syncService.test.js`: `isBase64Image` and `base64ToFile`, with the Firestore and Supabase modules mocked.
+- `syncService.test.js`: `isBase64Image`, `base64ToFile`, the inline-image fallback with its 1 MiB guard, and the background re-upload of inline photos, with the Firestore and Supabase modules mocked.
 - `issuePager.test.js`: cursor pagination over live pages (page boundaries, pinning with `endAt`, no gaps or duplicates when new issues arrive).
 
 `.github/workflows/ci.yml` runs `npm ci`, lint, tests and a production build on Node 20 for every push to `main` and every pull request. The build needs no secrets: a bundle built without `VITE_*` values compiles and renders the configuration screen.
@@ -200,7 +200,6 @@ The Docker setup has not been verified locally (Docker was not installed on the 
 - PWA service worker for a true offline shell (today only the write queue is offline-capable).
 - Push notifications when an issue is assigned or its status changes.
 - Paginate the supervisor dashboard and map (they still load the 500 most recent issues).
-- Re-upload base64 images that fell back into Firestore when the sync-time upload failed.
 - Admin dashboard for role management instead of editing `users/{uid}.role` in the console.
 
 ## License

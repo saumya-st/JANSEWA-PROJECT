@@ -68,9 +68,23 @@ service cloud.firestore {
           'remarks',
           'imageUrl',
           'completionImage',
+          'imagePendingUpload',
           'timeline',
           'updatedAt',
           'completedAt'
+        ]);
+
+      // The reporter may replace a photo that fell back to an inline data URL
+      // at sync time (imagePendingUpload) with its uploaded URL, and nothing else.
+      allow update: if isSignedIn()
+        && resource.data.createdByUid == request.auth.uid
+        && resource.data.get('imagePendingUpload', false) == true
+        && request.resource.data.imagePendingUpload == false
+        && request.resource.data.imageUrl is string
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'imageUrl',
+          'imagePendingUpload',
+          'updatedAt'
         ]);
 
       // Supervisors may update anything, including assignment.

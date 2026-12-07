@@ -1,11 +1,20 @@
 import { getPendingIssues, deleteIssueFromQueue } from './indexedDB';
 import { issuesAPI } from '../services/api';
-import { uploadImageToSupabase } from './supabaseImageUpload';
-import { getAuth } from 'firebase/auth';
+import { deleteImageFromSupabase, uploadImageToSupabase } from './supabaseImageUpload';
+import { getAuth, onAuthStateChanged } from 'firebase/auth';
+
+// Firestore rejects documents over 1 MiB. Keep headroom for field names,
+// the timeline, timestamps and index entries that JSON length doesn't count.
+export const FIRESTORE_MAX_DOC_BYTES = 1024 * 1024;
+const DOC_OVERHEAD_BYTES = 16 * 1024;
+
+export const estimateDocumentBytes = (data) =>
+  new TextEncoder().encode(JSON.stringify(data)).length + DOC_OVERHEAD_BYTES;
 
 class SyncService {
   constructor() {
     this.isSyncing = false;
+    this.isRetryingImages = false;
     this.syncListeners = [];
   }
 
@@ -128,8 +137,18 @@ class SyncService {
               console.log('Image uploaded to Supabase successfully');
             } catch (uploadError) {
               console.error('Error uploading image during sync:', uploadError);
-              // Continue with base64 if upload fails as a fallback
               this.notifyListeners('image_upload_failed', { issue, error: uploadError.message });
+
+              // Fall back to storing the data URL inline, flagged so that
+              // retryInlineImages() uploads it later. If that would push the
+              // document past Firestore's 1 MiB limit, leave the report in the
+              // queue instead; the next sync tries the upload again.
+              if (estimateDocumentBytes(issueData) > FIRESTORE_MAX_DOC_BYTES) {
+                throw new Error(
+                  'Image upload failed and the photo is too large to store inline; it stays queued for the next sync'
+                );
+              }
+              issueData.imagePendingUpload = true;
             }
           }
 
@@ -153,6 +172,10 @@ class SyncService {
       console.log('Sync completed:', results);
       this.notifyListeners('sync_completed', results);
 
+      if (results.synced > 0) {
+        this.retryInlineImages();
+      }
+
       return results;
     } catch (error) {
       console.error('Sync error:', error);
@@ -163,11 +186,64 @@ class SyncService {
     }
   }
 
+  // Upload photos that were stored inline (imagePendingUpload) because the
+  // upload failed at sync time, then point the issue at the uploaded URL.
+  // Runs for the signed-in reporter only; failures are left for the next run.
+  async retryInlineImages() {
+    if (this.isRetryingImages || !this.isOnline()) return { uploaded: 0, failed: 0 };
+
+    const firebaseUser = getAuth().currentUser;
+    if (!firebaseUser) return { uploaded: 0, failed: 0 };
+
+    this.isRetryingImages = true;
+    const results = { uploaded: 0, failed: 0 };
+
+    try {
+      const issues = await issuesAPI.listIssuesWithInlineImages(firebaseUser.uid);
+
+      for (const { id, imageUrl } of issues) {
+        if (!this.isBase64Image(imageUrl)) continue;
+
+        let upload = null;
+        try {
+          const file = await this.base64ToFile(imageUrl, `retry-${id}.jpg`);
+          upload = await uploadImageToSupabase(file, firebaseUser.uid);
+          const replaced = await issuesAPI.replaceInlineImage(id, imageUrl, upload.url);
+
+          if (replaced) {
+            results.uploaded++;
+            this.notifyListeners('inline_image_uploaded', { issueId: id, imageUrl: upload.url });
+          } else {
+            // The photo changed in the meantime; don't leave an orphaned file.
+            await deleteImageFromSupabase(upload.path);
+          }
+        } catch (error) {
+          console.error(`Error re-uploading inline image for issue ${id}:`, error);
+          if (upload) await deleteImageFromSupabase(upload.path);
+          results.failed++;
+        }
+      }
+    } catch (error) {
+      console.error('Error looking up inline images:', error);
+      results.failed++;
+    } finally {
+      this.isRetryingImages = false;
+    }
+
+    return results;
+  }
+
   // Start automatic sync on online event
   startAutoSync() {
     window.addEventListener('online', () => {
       console.log('Connection restored - starting sync');
       this.syncPendingIssues();
+      this.retryInlineImages();
+    });
+
+    // Also retry once a user is signed in (covers app start while online).
+    onAuthStateChanged(getAuth(), (firebaseUser) => {
+      if (firebaseUser) this.retryInlineImages();
     });
   }
 }

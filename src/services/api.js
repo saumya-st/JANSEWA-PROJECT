@@ -11,6 +11,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   startAfter,
   updateDoc,
@@ -135,6 +136,9 @@ export const issuesAPI = {
       status: payload.status || "pending",
       remarks: payload.remarks || "",
       completionImage: payload.completionImage || null,
+      // Set when the photo could not be uploaded at sync time and imageUrl
+      // holds an inline data URL; syncService.retryInlineImages() clears it.
+      ...(payload.imagePendingUpload ? { imagePendingUpload: true } : {}),
 
       createdByUid: firebaseUser.uid,
       reportedBy: {
@@ -160,6 +164,34 @@ export const issuesAPI = {
     const ref = await addDoc(collection(db, "issues"), issueDoc);
     const saved = await getDoc(ref);
     return normalizeIssue(saved.id, saved.data());
+  },
+
+  // The signed-in reporter's issues whose photo is still an inline data URL.
+  // Two equality filters, so Firestore's single-field indexes are enough.
+  listIssuesWithInlineImages: async (uid) => {
+    const q = query(
+      collection(db, "issues"),
+      where("createdByUid", "==", uid),
+      where("imagePendingUpload", "==", true)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, imageUrl: d.data().imageUrl }));
+  },
+
+  // Swap the inline data URL for the uploaded URL, but only if the issue still
+  // holds that exact data URL (an engineer may have replaced the photo since).
+  // Resolves to true when the document was updated.
+  replaceInlineImage: async (issueId, expectedDataUrl, imageUrl) => {
+    const ref = doc(db, "issues", issueId);
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.exists() ? snap.data() : null;
+      if (!data || data.imagePendingUpload !== true || data.imageUrl !== expectedDataUrl) {
+        return false;
+      }
+      tx.update(ref, { imageUrl, imagePendingUpload: false, updatedAt: serverTimestamp() });
+      return true;
+    });
   },
 
   updateIssue: async (issueId, payload) => {
