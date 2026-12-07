@@ -33,7 +33,7 @@ A hosted demo is not available yet. See [Getting started](#getting-started) to r
 - **Offline-first reporting queue.** When the browser is offline, a report (including its photo as a base64 data URL) is written to an IndexedDB store. A sync service listens for the `online` event, converts the image back to a `File`, uploads it, and creates the Firestore document. If that upload fails, the photo is kept inline as a data URL with an `imagePendingUpload` flag (or, if it would push the document past Firestore's 1 MiB limit, the report stays queued), and a background retry uploads flagged photos and swaps in the real URL once Storage is reachable.
 - **Role-based routing.** Three roles (`citizen`, `engineer`, `supervisor`) read from `users/{uid}.role`. Each role has its own landing page and route allow-list; unauthorised routes redirect.
 - **Real-time status.** Issue lists and the details page subscribe with Firestore `onSnapshot`, so a status change by an engineer appears on the citizen's screen without a reload. *My Issues* and *Assigned Issues* filter by uid in the query and page with `startAfter`/`endAt` cursors (20 per page, "Load more"), keeping every loaded page live.
-- **Gemini priority prediction.** One click sends the title and description to `gemini-2.5-flash` and fills in Low / Medium / High / Critical. The citizen can still override it.
+- **Gemini priority prediction.** One click sends the title and description to a Firebase callable function, which asks `gemini-2.5-flash` for Low / Medium / High / Critical. The API key stays server-side; if the function is unavailable the report defaults to Medium.
 - **Supabase image storage.** Issue photos and completion photos go to a public Supabase Storage bucket, organised by user id.
 - **Leaflet map view.** Supervisors see every issue as a colour-coded marker, open its popup and assign an engineer in place.
 - **Status timeline.** Every report, assignment and status change appends a timestamped event that is rendered on the details page.
@@ -50,7 +50,7 @@ A hosted demo is not available yet. See [Getting started](#getting-started) to r
 | Offline queue | IndexedDB via `idb` |
 | Image storage | Supabase Storage bucket `issue-images` |
 | Maps | Leaflet + react-leaflet, OpenStreetMap tiles and Nominatim reverse geocoding |
-| AI | `@google/generative-ai` (`gemini-2.5-flash`), called from the browser |
+| AI | `gemini-2.5-flash` via `@google/genai` in a Firebase callable Cloud Function (`functions/`) |
 | Quality | ESLint 9 (flat config), Vitest 3, GitHub Actions |
 
 ## Architecture
@@ -66,7 +66,8 @@ flowchart LR
     UI -- sign in / role --> FA[Firebase Auth]
     UI -- onSnapshot / addDoc / updateDoc --> FS[(Cloud Firestore<br/>issues, users)]
     UI -- upload photo --> SB[(Supabase Storage<br/>issue-images)]
-    UI -- predict priority --> GM[Gemini 2.5 Flash]
+    UI -- predict priority --> CF[Cloud Function<br/>predictPriority]
+    CF -- server-side key --> GM[Gemini 2.5 Flash]
 
     UI -- offline report --> Q
     Q -- online event --> S
@@ -128,9 +129,25 @@ Firestore is the single source of truth. The IndexedDB store is only a write-ahe
    with check (bucket_id = 'issue-images');
    ```
 
-### 3. Gemini
+### 3. Gemini (Cloud Function)
 
-Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey). Because the key is bundled into the browser build, **restrict it by HTTP referrer** to your dev and production origins and set a usage quota.
+Priority prediction runs in the `predictPriority` callable Cloud Function in `functions/`, so the Gemini key never reaches the browser. The function requires a signed-in user, validates the input, allows 20 predictions per user per hour (tracked in the Admin-only `rateLimits` collection) and returns `{ priority }`. If it is not deployed or unreachable, the report form falls back to *Medium* and the citizen can still submit.
+
+Cloud Functions need the Firebase **Blaze** (pay-as-you-go) plan.
+
+1. Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey).
+2. Store it as a function secret (Secret Manager) and deploy:
+
+   ```bash
+   cd functions && npm install && cd ..
+   firebase functions:secrets:set GEMINI_API_KEY      # paste the key when prompted
+   firebase deploy --only functions
+   ```
+
+3. The function deploys to `us-central1`. If you change the region, set `VITE_FIREBASE_FUNCTIONS_REGION` to match.
+4. If an old `VITE_GEMINI_API_KEY` was ever deployed with the site, delete or rotate that key in AI Studio: it is in every bundle that was served.
+
+To run it locally, put `GEMINI_API_KEY=...` in `functions/.secret.local`, start `firebase emulators:start --only functions` and set `VITE_FUNCTIONS_EMULATOR_HOST=127.0.0.1:5001` in `.env`.
 
 ### 4. Run
 
@@ -160,12 +177,14 @@ Set the same `VITE_*` variables in the host's environment settings (Vercel: *Pro
 
 ## Testing and CI
 
-Unit tests live next to the code they cover in `src/utils/*.test.js`:
+Unit tests live next to the code they cover (`src/**/*.test.js`, `functions/*.test.js`):
 
 - `roleRoutes.test.js`: route allow-lists per role and default landing routes.
 - `indexedDB.test.js`: the offline queue (add, read, mark synced, clear synced, pending count) against `fake-indexeddb`.
 - `syncService.test.js`: `isBase64Image`, `base64ToFile`, the inline-image fallback with its 1 MiB guard, and the background re-upload of inline photos, with the Firestore and Supabase modules mocked.
 - `issuePager.test.js`: cursor pagination over live pages (page boundaries, pinning with `endAt`, no gaps or duplicates when new issues arrive).
+- `services/priority.test.js`: the client's call to the `predictPriority` function and its fallback for every failure mode.
+- `functions/priority.test.js`: the function's input validation, prompt, reply normalisation and per-user rate limit.
 
 `.github/workflows/ci.yml` runs `npm ci`, lint, tests and a production build on Node 20 for every push to `main` and every pull request. The build needs no secrets: a bundle built without `VITE_*` values compiles and renders the configuration screen.
 
@@ -187,7 +206,7 @@ The Docker setup has not been verified locally (Docker was not installed on the 
 
 **Base64 fallback for offline photos.** A photo attached offline is stored as a data URL in IndexedDB and converted back to a `File` at sync time. If that upload fails, the sync service emits an `image_upload_failed` event and still creates the issue with the base64 string so the report is not lost. The trade-off is a much larger Firestore document (and a failed write if it exceeds the 1 MiB document limit); re-uploading such images later is listed under future work.
 
-**Client-side Gemini call.** Calling Gemini from the browser avoided a backend for a single prompt, but it exposes the API key in the bundle. The mitigation is referrer restriction and quotas; the proper fix is a Cloud Function (see below). The feature is optional and the citizen can always set priority manually.
+**Gemini behind a callable function.** The first version called Gemini from the browser, which put the API key in the bundle with only a referrer restriction guarding it. A callable function keeps the key in Secret Manager, gets the caller's Firebase identity for free (so it can refuse anonymous calls and rate-limit per user), and costs one extra network hop. The client treats it as optional: any failure falls back to *Medium* instead of blocking the report.
 
 **Client-side role routing is UX only.** `ProtectedRoute` and `roleRoutes.js` decide what a user *sees*. What a user can *do* is enforced by `firestore.rules`, which re-derives the role from `users/{uid}` on every write. Anyone bypassing the UI still hits the rules.
 
@@ -195,7 +214,6 @@ The Docker setup has not been verified locally (Docker was not installed on the 
 
 ## Future work
 
-- Move the Gemini call behind a Firebase Cloud Function so the key never ships to the browser.
 - Exchange Firebase ID tokens for a Supabase session so Storage uploads can be restricted to authenticated users.
 - PWA service worker for a true offline shell (today only the write queue is offline-capable).
 - Push notifications when an issue is assigned or its status changes.
