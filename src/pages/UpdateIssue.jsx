@@ -104,6 +104,10 @@ export const UpdateIssue = () => {
           toast.loading('Uploading new issue image...');
           const uploadResult = await uploadImageToSupabase(formData.issueImageFile, user.uid);
           updatePayload.imageUrl = uploadResult.url;
+          if (issue?.imagePendingUpload) {
+            // The new photo supersedes an inline one that was waiting for upload.
+            updatePayload.imagePendingUpload = false;
+          }
 
           // Delete old image from Supabase if it exists
           if (issue?.imageUrl) {
