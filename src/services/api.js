@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   doc,
+  endAt,
   getDoc,
   getDocs,
   getFirestore,
@@ -11,6 +12,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  startAfter,
   updateDoc,
   where,
 } from "firebase/firestore";
@@ -52,6 +54,17 @@ const normalizeIssue = (id, data) => {
   };
 };
 
+export const USER_ISSUE_FIELDS = ["createdByUid", "assignedToUid"];
+
+export const userIssuesQuery = (field, uid, { after = null, until = null, limit = null } = {}) => {
+  if (!USER_ISSUE_FIELDS.includes(field)) throw new Error(`Unsupported issue field: ${field}`);
+  const constraints = [where(field, "==", uid), orderBy("createdAt", "desc")];
+  if (after) constraints.push(startAfter(after));
+  if (until) constraints.push(endAt(until));
+  if (limit) constraints.push(fsLimit(limit));
+  return query(collection(db, "issues"), ...constraints);
+};
+
 export const issuesAPI = {
   listAllIssues: async ({ limit = 250 } = {}) => {
     const q = query(collection(db, "issues"), orderBy("createdAt", "desc"), fsLimit(limit));
@@ -59,14 +72,28 @@ export const issuesAPI = {
     return snap.docs.map((d) => normalizeIssue(d.id, d.data()));
   },
 
+  // Filtered server-side. Needs the composite indexes in firestore.indexes.json.
   listMyIssues: async (uid, { limit = 250 } = {}) => {
-    const all = await issuesAPI.listAllIssues({ limit });
-    return all.filter((issue) => issue.createdByUid === uid);
+    const snap = await getDocs(userIssuesQuery("createdByUid", uid, { limit }));
+    return snap.docs.map((d) => normalizeIssue(d.id, d.data()));
   },
 
   listAssignedIssues: async (uid, { limit = 250 } = {}) => {
-    const all = await issuesAPI.listAllIssues({ limit });
-    return all.filter((issue) => issue.assignedToUid === uid);
+    const snap = await getDocs(userIssuesQuery("assignedToUid", uid, { limit }));
+    return snap.docs.map((d) => normalizeIssue(d.id, d.data()));
+  },
+
+  // One live page of a user's issues, newest first, for IssuePager.
+  // field is "createdByUid" or "assignedToUid"; after/until are
+  // DocumentSnapshots from a previous page; limit is null for a pinned page.
+  subscribeToUserIssuesPage: ({ field, uid, after, until, limit }, onEntries, onError) => {
+    const q = userIssuesQuery(field, uid, { after, until, limit });
+    return onSnapshot(
+      q,
+      (snap) =>
+        onEntries(snap.docs.map((d) => ({ issue: normalizeIssue(d.id, d.data()), cursor: d }))),
+      (error) => onError?.(error)
+    );
   },
 
   // Real-time listeners. Each returns the Firestore unsubscribe function.
@@ -75,15 +102,6 @@ export const issuesAPI = {
     return onSnapshot(
       ref,
       (snap) => onData(snap.exists() ? normalizeIssue(snap.id, snap.data()) : null),
-      (error) => onError?.(error)
-    );
-  },
-
-  subscribeToIssues: (onData, { limit = 250, onError } = {}) => {
-    const q = query(collection(db, "issues"), orderBy("createdAt", "desc"), fsLimit(limit));
-    return onSnapshot(
-      q,
-      (snap) => onData(snap.docs.map((d) => normalizeIssue(d.id, d.data()))),
       (error) => onError?.(error)
     );
   },

@@ -32,7 +32,7 @@ A hosted demo is not available yet. See [Getting started](#getting-started) to r
 
 - **Offline-first reporting queue.** When the browser is offline, a report (including its photo as a base64 data URL) is written to an IndexedDB store. A sync service listens for the `online` event, converts the image back to a `File`, uploads it, and creates the Firestore document.
 - **Role-based routing.** Three roles (`citizen`, `engineer`, `supervisor`) read from `users/{uid}.role`. Each role has its own landing page and route allow-list; unauthorised routes redirect.
-- **Real-time status.** Issue lists and the details page subscribe with Firestore `onSnapshot`, so a status change by an engineer appears on the citizen's screen without a reload.
+- **Real-time status.** Issue lists and the details page subscribe with Firestore `onSnapshot`, so a status change by an engineer appears on the citizen's screen without a reload. *My Issues* and *Assigned Issues* filter by uid in the query and page with `startAfter`/`endAt` cursors (20 per page, "Load more"), keeping every loaded page live.
 - **Gemini priority prediction.** One click sends the title and description to `gemini-2.5-flash` and fills in Low / Medium / High / Critical. The citizen can still override it.
 - **Supabase image storage.** Issue photos and completion photos go to a public Supabase Storage bucket, organised by user id.
 - **Leaflet map view.** Supervisors see every issue as a colour-coded marker, open its popup and assign an engineer in place.
@@ -86,16 +86,16 @@ Firestore is the single source of truth. The IndexedDB store is only a write-ahe
 2. **Authentication**: enable the *Google* and *Email/Password* sign-in providers.
 3. **Firestore Database**: create a database (production mode is fine; rules come next).
 4. **Project settings -> General -> Your apps**: add a Web app and copy the `firebaseConfig` values into `.env`.
-5. Deploy the security rules in this repo:
+5. Deploy the security rules and composite indexes in this repo:
 
    ```bash
    npm install -g firebase-tools
    firebase login
    firebase use <your-project-id>
-   firebase deploy --only firestore:rules
+   firebase deploy --only firestore:rules,firestore:indexes
    ```
 
-   `firebase.json` points at `firestore.rules`. The rules enforce the role model server-side: signed-in users can read issues, citizens can only create issues under their own uid, engineers can only update progress fields on issues assigned to them, supervisors can assign, and nobody can change their own role. New accounts are created as `citizen`; promote a user to `engineer` or `supervisor` by editing `users/{uid}.role` in the Firebase console.
+   `firebase.json` points at `firestore.rules` and `firestore.indexes.json`. The two composite indexes (`createdByUid` + `createdAt desc`, `assignedToUid` + `createdAt desc`) back the paginated *My Issues* and *Assigned Issues* lists; without them those queries fail with a `failed-precondition` error until the indexes finish building. The rules enforce the role model server-side: signed-in users can read issues, citizens can only create issues under their own uid, engineers can only update progress fields on issues assigned to them, supervisors can assign, and nobody can change their own role. New accounts are created as `citizen`; promote a user to `engineer` or `supervisor` by editing `users/{uid}.role` in the Firebase console.
 
    The rules have not been run against the Firestore emulator in this repo. To test them locally: `firebase emulators:start --only firestore`.
 
@@ -165,6 +165,7 @@ Unit tests live next to the code they cover in `src/utils/*.test.js`:
 - `roleRoutes.test.js`: route allow-lists per role and default landing routes.
 - `indexedDB.test.js`: the offline queue (add, read, mark synced, clear synced, pending count) against `fake-indexeddb`.
 - `syncService.test.js`: `isBase64Image` and `base64ToFile`, with the Firestore and Supabase modules mocked.
+- `issuePager.test.js`: cursor pagination over live pages (page boundaries, pinning with `endAt`, no gaps or duplicates when new issues arrive).
 
 `.github/workflows/ci.yml` runs `npm ci`, lint, tests and a production build on Node 20 for every push to `main` and every pull request. The build needs no secrets: a bundle built without `VITE_*` values compiles and renders the configuration screen.
 
@@ -198,7 +199,7 @@ The Docker setup has not been verified locally (Docker was not installed on the 
 - Exchange Firebase ID tokens for a Supabase session so Storage uploads can be restricted to authenticated users.
 - PWA service worker for a true offline shell (today only the write queue is offline-capable).
 - Push notifications when an issue is assigned or its status changes.
-- Pagination or `startAfter` cursors on issue lists (currently capped at the 250 most recent).
+- Paginate the supervisor dashboard and map (they still load the 500 most recent issues).
 - Re-upload base64 images that fell back into Firestore when the sync-time upload failed.
 - Admin dashboard for role management instead of editing `users/{uid}.role` in the console.
 
