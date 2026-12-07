@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../hooks/useAuth';
 import { Navbar } from '../components/Navbar';
@@ -6,37 +6,22 @@ import { Sidebar } from '../components/Sidebar';
 import { IssueCard } from '../components/IssueCard';
 import { Loader } from '../components/Loader';
 import { Filter, Wrench } from 'lucide-react';
-import { issuesAPI } from '../services/api';
+import { usePaginatedIssues } from '../hooks/usePaginatedIssues';
 import { toast } from 'sonner';
 
 export const AssignedIssues = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [issues, setIssues] = useState([]);
   const [filter, setFilter] = useState('all');
-
-  useEffect(() => {
-    const uid = user?.uid;
-    if (!uid) return undefined;
-
-    setLoading(true);
-    const unsubscribe = issuesAPI.subscribeToIssues(
-      (all) => {
-        setIssues(all.filter((issue) => issue.assignedToUid === uid));
-        setLoading(false);
-      },
-      {
-        onError: (error) => {
-          console.error('Error fetching assigned issues:', error);
-          toast.error('Failed to load assigned issues');
-          setLoading(false);
-        },
-      }
-    );
-    return () => unsubscribe();
-  }, [user?.uid]);
+  const { issues, loading, loadingMore, hasMore, loadMore } = usePaginatedIssues({
+    field: 'assignedToUid',
+    uid: user?.uid,
+    onError: (error) => {
+      console.error('Error fetching assigned issues:', error);
+      toast.error('Failed to load assigned issues');
+    },
+  });
 
   const filteredIssues = issues.filter((issue) => {
     if (filter === 'all') return true;
@@ -95,6 +80,19 @@ export const AssignedIssues = () => {
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {!loading && hasMore && (
+            <div className="flex justify-center mt-8">
+              <button
+                type="button"
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="px-6 py-2 border border-border text-foreground font-medium rounded-lg hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {loadingMore ? 'Loading...' : 'Load more'}
+              </button>
             </div>
           )}
         </div>
