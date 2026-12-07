@@ -43,8 +43,17 @@ export const Dashboard = () => {
       setLoading(true);
       if (!user?.uid) return;
 
-      const [allIssues, engineersList] = await Promise.all([
-        issuesAPI.listAllIssues({ limit: 500 }),
+      // Citizens and engineers only need their own issues, so filter in the
+      // query instead of downloading the latest 500 and filtering here.
+      const issuesRequest =
+        user.role === ROLES.CITIZEN
+          ? issuesAPI.listMyIssues(user.uid, { limit: 500 })
+          : user.role === ROLES.ENGINEER
+          ? issuesAPI.listAssignedIssues(user.uid, { limit: 500 })
+          : issuesAPI.listAllIssues({ limit: 500 });
+
+      const [relevantIssues, engineersList] = await Promise.all([
+        issuesRequest,
         user.role === ROLES.SUPERVISOR ? issuesAPI.listEngineers() : Promise.resolve([]),
       ]);
 
@@ -58,13 +67,6 @@ export const Dashboard = () => {
           }))
         );
       }
-
-      const relevantIssues =
-        user.role === ROLES.CITIZEN
-          ? allIssues.filter((i) => i.createdByUid === user.uid)
-          : user.role === ROLES.ENGINEER
-          ? allIssues.filter((i) => i.assignedToUid === user.uid)
-          : allIssues;
 
       setIssues(relevantIssues);
 
